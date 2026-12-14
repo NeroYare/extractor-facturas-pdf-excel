@@ -1,12 +1,13 @@
 """Exportador de facturas a Excel con openpyxl.
 
-Libro resultante:
+Libro resultante (orden pensado para portafolio):
+    Resumen       -> dashboard: KPIs, gráfico por proveedor, top facturas
     Facturas      -> una fila por factura (vista contable)
     Detalle       -> una fila por línea de producto/servicio
-    Resumen       -> KPIs: nº facturas, válidas, total, por proveedor...
 
-Diseño: cabecera corporativa, filtros, anchos ajustados, formatos
-numéricos y de fecha reales de Excel (no texto).
+Diseño: paleta azul pizarra corporativa, tarjetas KPI, gráfico de barras,
+bandas alternas, filtros, formatos numéricos/de fecha reales y vistas
+congeladas. Todo el estilo se genera con openpyxl (sin imágenes externas).
 """
 
 from __future__ import annotations
@@ -17,20 +18,49 @@ from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.formatting.rule import CellIsRule, FormulaRule
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.chart import BarChart, Reference
+from openpyxl.chart.label import DataLabelList
+from openpyxl.chart.shapes import GraphicalProperties
+from openpyxl.drawing.fill import PatternFillProperties, ColorChoice
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from .models import Invoice
 
-# Paleta sobria y profesional (azul pizarra + acento).
-HEADER_FILL = PatternFill("solid", fgColor="1F3864")
-HEADER_FONT = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
-TITLE_FONT = Font(name="Calibri", bold=True, color="1F3864", size=16)
-SUBTITLE_FONT = Font(name="Calibri", color="595959", size=10)
-ACCENT_FILL = PatternFill("solid", fgColor="D9E2F3")
-WARN_FILL = PatternFill("solid", fgColor="FCE4E4")
+# --- Paleta corporativa -----------------------------------------------------
+NAVY = "1F3864"
+NAVY_LIGHT = "2E5596"
+ACCENT = "ED7D31"
+GREY_DARK = "404040"
+GREY_MID = "808080"
+GREY_BG = "F2F2F2"
+BLUE_PALE = "D9E2F3"
+GREEN_OK = "E2EFDA"
+GREEN_FONT = "375623"
+RED_PALE = "FCE4E4"
+RED_FONT = "9C0006"
+WHITE = "FFFFFF"
+
+HEADER_FILL = PatternFill("solid", fgColor=NAVY)
+HEADER_FONT = Font(name="Calibri", bold=True, color=WHITE, size=11)
+TITLE_FONT = Font(name="Calibri", bold=True, color=NAVY, size=18)
+SUBTITLE_FONT = Font(name="Calibri", color=GREY_MID, size=10)
+KPI_LABEL_FONT = Font(name="Calibri", bold=True, color=GREY_MID, size=10)
+KPI_VALUE_FONT = Font(name="Calibri", bold=True, color=NAVY, size=16)
+KPI_SUB_FONT = Font(name="Calibri", color=GREY_MID, size=9)
+SECTION_FONT = Font(name="Calibri", bold=True, color=NAVY, size=13)
+BAND_FILL = PatternFill("solid", fgColor="F7F9FC")
+WARN_FILL = PatternFill("solid", fgColor=RED_PALE)
+OK_FILL = PatternFill("solid", fgColor=GREEN_OK)
+THIN_BORDER = Border(
+    left=Side(style="thin", color="D9D9D9"),
+    right=Side(style="thin", color="D9D9D9"),
+    top=Side(style="thin", color="D9D9D9"),
+    bottom=Side(style="thin", color="D9D9D9"),
+)
 MONEY_FMT = '#,##0.00'
+MONEY_EUR_FMT = '#,##0.00" €"'
 PCT_FMT = '0.00"%"'
 DATE_FMT = "dd/mm/yyyy"
 
@@ -41,9 +71,11 @@ def export_to_excel(invoices: list[Invoice], output_path: str | Path) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
 
     wb = Workbook()
-    _write_invoices_sheet(wb.active, invoices)
+    ws_summary = wb.active
+    _write_summary_sheet(ws_summary, invoices)
+    _write_invoices_sheet(wb.create_sheet("Facturas"), invoices)
     _write_detail_sheet(wb.create_sheet("Detalle"), invoices)
-    _write_summary_sheet(wb.create_sheet("Resumen"), invoices)
+    wb.active = wb["Resumen"]
     wb.properties.creator = "Extractor de Facturas PDF a Excel"
     wb.properties.title = "Facturas extraídas"
     wb.save(out)
@@ -51,7 +83,208 @@ def export_to_excel(invoices: list[Invoice], output_path: str | Path) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Hojas
+# Resumen / Dashboard (primera hoja: impacto inmediato)
+# ---------------------------------------------------------------------------
+
+
+def _write_summary_sheet(ws, invoices: list[Invoice]) -> None:
+    ws.title = "Resumen"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1
+    ws.print_options.horizontalCentered = True
+    ws.sheet_view.showGridLines = False
+
+    valid = [i for i in invoices if i.is_valid]
+    total_amount = sum((i.total for i in invoices), Decimal("0"))
+    valid_amount = sum((i.total for i in valid), Decimal("0"))
+    avg_conf = (
+        sum(i.confidence for i in invoices) / len(invoices) if invoices else 0.0
+    )
+    by_supplier: Counter[str] = Counter()
+    for inv in invoices:
+        if inv.supplier_name:
+            by_supplier[inv.supplier_name] += inv.total
+
+    # Anchos para un dashboard de 8 columnas (A:H).
+    widths = {"A": 4, "B": 22, "C": 22, "D": 22, "E": 22, "F": 4, "G": 30, "H": 20}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+
+    # --- Cabecera -----------------------------------------------------------
+    ws.merge_cells("A1:H1")
+    c = ws["A1"]
+    c.value = "🧾  Extractor de Facturas PDF a Excel"
+    c.font = TITLE_FONT
+    c.alignment = Alignment(vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    ws.merge_cells("A2:H2")
+    c = ws["A2"]
+    c.value = (
+        "Dashboard automático generado tras extraer los datos de tus PDFs · "
+        "Python + PyMuPDF + openpyxl"
+    )
+    c.font = SUBTITLE_FONT
+    c.alignment = Alignment(vertical="center")
+    ws.row_dimensions[2].height = 18
+
+    # Línea decorativa naranja.
+    ws.merge_cells("A3:H3")
+    ws["A3"].fill = PatternFill("solid", fgColor=ACCENT)
+    ws.row_dimensions[3].height = 6
+
+    # --- Tarjetas KPI (B4:E5) -------------------------------------------------
+    kpis = [
+        ("FACTURAS PROCESADAS", len(invoices), f"{len(valid)} válidas"),
+        ("IMPORTE TOTAL", float(total_amount), "suma de todas"),
+        ("A REVISAR", len(invoices) - len(valid), "requieren atención"),
+        ("CONFIANZA MEDIA", round(avg_conf * 100, 1), "% de campos OK"),
+    ]
+    col_letters = ["B", "C", "D", "E"]
+    for idx, (label, value, sub) in enumerate(kpis):
+        col = col_letters[idx]
+        # Fondo de la tarjeta (2 filas).
+        for r in (4, 5):
+            cell = ws[f"{col}{r}"]
+            cell.fill = PatternFill("solid", fgColor=WHITE)
+            cell.border = Border(
+                left=Side(style="medium", color=ACCENT if idx == 1 else NAVY_LIGHT),
+                right=Side(style="thin", color="D9D9D9"),
+                top=Side(style="thin", color="D9D9D9"),
+                bottom=Side(style="thin", color="D9D9D9"),
+            )
+        lab = ws[f"{col}4"]
+        lab.value = label
+        lab.font = KPI_LABEL_FONT
+        lab.alignment = Alignment(horizontal="center", vertical="bottom")
+        val = ws[f"{col}5"]
+        val.value = value
+        val.font = KPI_VALUE_FONT
+        val.alignment = Alignment(horizontal="center", vertical="top")
+        if label == "IMPORTE TOTAL":
+            val.number_format = MONEY_EUR_FMT
+        if label == "CONFIANZA MEDIA":
+            val.number_format = '0.0"%"'
+        # Subtítulo bajo la tarjeta.
+        sub_cell = ws[f"{col}6"]
+        sub_cell.value = sub
+        sub_cell.font = KPI_SUB_FONT
+        sub_cell.alignment = Alignment(horizontal="center")
+    ws.row_dimensions[4].height = 16
+    ws.row_dimensions[5].height = 26
+    ws.row_dimensions[6].height = 14
+
+    # --- Tabla: total por proveedor (G4:H...) ---------------------------------
+    ws["G4"] = "TOTAL POR PROVEEDOR"
+    ws["G4"].font = SECTION_FONT
+    ws["G5"] = "Proveedor"
+    ws["H5"] = "Total"
+    for col in ("G", "H"):
+        cell = ws[f"{col}5"]
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = THIN_BORDER
+    ws.row_dimensions[5].height = 26
+
+    row = 6
+    for supplier, amount in by_supplier.most_common():
+        ws.cell(row=row, column=7, value=supplier)
+        c = ws.cell(row=row, column=8, value=float(amount))
+        c.number_format = MONEY_FMT
+        for col in (7, 8):
+            cell = ws.cell(row=row, column=col)
+            cell.border = THIN_BORDER
+            cell.alignment = Alignment(vertical="center")
+            if row % 2 == 0:
+                cell.fill = BAND_FILL
+        row += 1
+    # Fila de total.
+    ws.cell(row=row, column=7, value="TOTAL").font = Font(
+        name="Calibri", bold=True, color=NAVY
+    )
+    tot = ws.cell(row=row, column=8, value=float(total_amount))
+    tot.number_format = MONEY_FMT
+    tot.font = Font(name="Calibri", bold=True, color=NAVY)
+    for col in (7, 8):
+        ws.cell(row=row, column=col).fill = PatternFill("solid", fgColor=BLUE_PALE)
+        ws.cell(row=row, column=col).border = THIN_BORDER
+
+    # --- Tabla: facturas más altas (B8:E...) ----------------------------------
+    ws.merge_cells("B8:E8")
+    ws["B8"] = "🏆  FACTURAS DE MAYOR IMPORTE"
+    ws["B8"].font = SECTION_FONT
+    headers = ["Nº Factura", "Proveedor", "Fecha", "Total"]
+    for i, h in enumerate(headers):
+        cell = ws.cell(row=9, column=2 + i, value=h)
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = THIN_BORDER
+    ws.row_dimensions[9].height = 22
+
+    top = sorted(invoices, key=lambda x: x.total, reverse=True)[:5]
+    row = 10
+    for inv in top:
+        ws.cell(row=row, column=2, value=inv.invoice_number or "—")
+        ws.cell(row=row, column=3, value=inv.supplier_name or "—")
+        dcell = ws.cell(row=row, column=4, value=inv.issue_date)
+        if isinstance(inv.issue_date, date):
+            dcell.number_format = DATE_FMT
+        tcell = ws.cell(row=row, column=5, value=float(inv.total))
+        tcell.number_format = MONEY_FMT
+        tcell.font = Font(name="Calibri", bold=True, color=NAVY)
+        for col in range(2, 6):
+            cell = ws.cell(row=row, column=col)
+            cell.border = THIN_BORDER
+            cell.alignment = Alignment(vertical="center")
+            if row % 2 == 0:
+                cell.fill = BAND_FILL
+        ws.row_dimensions[row].height = 18
+        row += 1
+
+    # --- Gráfico de barras por proveedor --------------------------------------
+    if by_supplier:
+        chart = BarChart()
+        chart.type = "col"
+        chart.style = 10
+        chart.title = "Importe total por proveedor"
+        chart.y_axis.title = "Total (€/$)"
+        chart.x_axis.title = None
+        chart.height = 7.2
+        chart.width = 13.5
+        chart.legend = None
+        chart.dataLabels = DataLabelList()
+        chart.dataLabels.showVal = True
+        chart.dataLabels.showCatName = False
+        data = Reference(ws, min_col=8, min_row=5, max_row=5 + len(by_supplier))
+        cats = Reference(ws, min_col=7, min_row=6, max_row=5 + len(by_supplier))
+        chart.add_data(data, titles_from_data=True)
+        chart.set_categories(cats)
+        chart.shape = 4
+        # Color de barras corporativo.
+        try:
+            chart.series[0].graphicalProperties.solidFill = NAVY_LIGHT
+            chart.series[0].graphicalProperties.line.solidFill = NAVY
+        except Exception:
+            pass
+        ws.add_chart(chart, "B16")
+
+    # --- Pie -------------------------------------------------------------------
+    ws.merge_cells("A32:H32")
+    ws["A32"] = (
+        "Generado automáticamente · Hojas: Resumen (este dashboard) · "
+        "Facturas (vista contable) · Detalle (líneas por factura)"
+    )
+    ws["A32"].font = Font(name="Calibri", italic=True, color=GREY_MID, size=9)
+    ws["A32"].alignment = Alignment(horizontal="center")
+
+
+# ---------------------------------------------------------------------------
+# Facturas
 # ---------------------------------------------------------------------------
 
 
@@ -87,6 +320,29 @@ def _write_invoices_sheet(ws, invoices: list[Invoice]) -> None:
             "; ".join(inv.warnings),
         ])
 
+    # Bandas alternas + bordes.
+    for r in range(2, ws.max_row + 1):
+        ws.row_dimensions[r].height = 20
+        for c in range(1, len(headers) + 1):
+            cell = ws.cell(row=r, column=c)
+            cell.border = THIN_BORDER
+            cell.alignment = Alignment(vertical="center")
+            if r % 2 == 0:
+                cell.fill = BAND_FILL
+        # Total en negrita azul.
+        tot = ws.cell(row=r, column=12)
+        tot.font = Font(name="Calibri", bold=True, color=NAVY, size=11)
+        tot.alignment = Alignment(horizontal="right", vertical="center")
+        # Estado con pastilla de color.
+        est = ws.cell(row=r, column=16)
+        if est.value == "Válida":
+            est.fill = OK_FILL
+            est.font = Font(name="Calibri", bold=True, color=GREEN_FONT)
+        else:
+            est.fill = WARN_FILL
+            est.font = Font(name="Calibri", bold=True, color=RED_FONT)
+        est.alignment = Alignment(horizontal="center", vertical="center")
+
     _format_money_columns(ws, cols={9, 11, 12})
     _format_percent_column(ws, col=10)
     _format_date_columns(ws, cols={3, 4})
@@ -98,16 +354,18 @@ def _write_invoices_sheet(ws, invoices: list[Invoice]) -> None:
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.print_title_rows = "1:1"
+    ws.sheet_view.showGridLines = False
 
-    # Resaltar en rojo las filas que necesitan revisión.
     last_row = ws.max_row
     ws.conditional_formatting.add(
         f"A2:Q{last_row}",
         FormulaRule(formula=['$P2="Revisar"'], fill=WARN_FILL),
     )
-    # Totales en negrita.
-    for row in ws.iter_rows(min_row=2, max_col=12, max_row=last_row):
-        row[11].font = Font(name="Calibri", bold=True)
+
+
+# ---------------------------------------------------------------------------
+# Detalle
+# ---------------------------------------------------------------------------
 
 
 def _write_detail_sheet(ws, invoices: list[Invoice]) -> None:
@@ -133,6 +391,17 @@ def _write_detail_sheet(ws, invoices: list[Invoice]) -> None:
                 inv.currency,
             ])
 
+    for r in range(2, ws.max_row + 1):
+        ws.row_dimensions[r].height = 20
+        for c in range(1, len(headers) + 1):
+            cell = ws.cell(row=r, column=c)
+            cell.border = THIN_BORDER
+            cell.alignment = Alignment(vertical="center")
+            if r % 2 == 0:
+                cell.fill = BAND_FILL
+        imp = ws.cell(row=r, column=8)
+        imp.font = Font(name="Calibri", bold=True, color=NAVY)
+
     _format_money_columns(ws, cols={7, 8})
     _format_date_columns(ws, cols={4})
     _auto_width(ws, max_width=48)
@@ -143,58 +412,7 @@ def _write_detail_sheet(ws, invoices: list[Invoice]) -> None:
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.print_title_rows = "1:1"
-
-
-def _write_summary_sheet(ws, invoices: list[Invoice]) -> None:
-    ws.title = "Resumen"
-    valid = [i for i in invoices if i.is_valid]
-    total_amount = sum((i.total for i in invoices), Decimal("0"))
-    valid_amount = sum((i.total for i in valid), Decimal("0"))
-    by_supplier: Counter[str] = Counter()
-    for inv in invoices:
-        if inv.supplier_name:
-            by_supplier[inv.supplier_name] += inv.total
-
-    ws["A1"] = "Extractor de Facturas PDF a Excel — Resumen"
-    ws["A1"].font = TITLE_FONT
-    ws["A2"] = "Generado automáticamente a partir de los PDFs procesados."
-    ws["A2"].font = SUBTITLE_FONT
-
-    rows = [
-        ("Facturas procesadas", len(invoices)),
-        ("Facturas válidas", len(valid)),
-        ("Facturas a revisar", len(invoices) - len(valid)),
-        ("Importe total (todas)", float(total_amount)),
-        ("Importe total (válidas)", float(valid_amount)),
-        ("Confianza media", round(sum(i.confidence for i in invoices) / len(invoices), 2) if invoices else 0),
-    ]
-    row = 4
-    for label, value in rows:
-        ws.cell(row=row, column=1, value=label).font = Font(name="Calibri", bold=True, color="1F3864")
-        cell = ws.cell(row=row, column=2, value=value)
-        if "Importe" in label:
-            cell.number_format = MONEY_FMT
-        row += 1
-
-    row += 1
-    ws.cell(row=row, column=1, value="Total por proveedor").font = Font(name="Calibri", bold=True, color="1F3864", size=12)
-    row += 1
-    for col, title in enumerate(["Proveedor", "Total"], start=1):
-        c = ws.cell(row=row, column=col, value=title)
-        c.fill = HEADER_FILL
-        c.font = HEADER_FONT
-        c.alignment = Alignment(horizontal="center")
-    row += 1
-    for supplier, amount in by_supplier.most_common():
-        ws.cell(row=row, column=1, value=supplier)
-        c = ws.cell(row=row, column=2, value=float(amount))
-        c.number_format = MONEY_FMT
-        row += 1
-
-    _auto_width(ws, max_width=55)
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 1
+    ws.sheet_view.showGridLines = False
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +426,8 @@ def _style_header(ws, n_cols: int) -> None:
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    ws.row_dimensions[1].height = 30
+        cell.border = THIN_BORDER
+    ws.row_dimensions[1].height = 32
 
 
 def _format_money_columns(ws, cols: set[int]) -> None:

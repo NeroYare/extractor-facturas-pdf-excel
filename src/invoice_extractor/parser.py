@@ -325,10 +325,12 @@ def parse_invoice_text(text: str, source_file: str = "") -> Invoice:
 
 
 def _parse_line_items(text: str) -> list[LineItem]:
-    """Detecta líneas tipo: 'Descripción    2    100,00    200,00'.
+    """Detecta líneas de detalle en dos layouts:
 
-    Se exige al menos un espacio entre columnas (no dos) porque PyMuPDF
-    puede colapsar el espaciado según el diseño del PDF.
+    1. Clásico (una línea): 'Descripción    2    100,00    200,00'
+    2. Por columnas (PDFs con tabla): PyMuPDF devuelve cada celda en su
+       propia línea, así que se reconstruye agrupando de 4 en 4 tras la
+       cabecera Descripción/Cantidad/Precio/Importe.
     """
     items: list[LineItem] = []
     line_re = re.compile(
@@ -347,6 +349,45 @@ def _parse_line_items(text: str) -> list[LineItem]:
         if qty is None or price is None or amount is None:
             continue
         items.append(LineItem(desc, qty, price, amount))
+    if items:
+        return items
+    return _parse_columnar_items(text)
+
+
+def _parse_columnar_items(text: str) -> list[LineItem]:
+    """Reconstruye filas cuando cada celda ocupa su propia línea.
+
+    Busca la cabecera (Descripción | Cantidad | Precio | Importe, en ES/EN)
+    y agrupa las siguientes líneas no vacías de 4 en 4:
+    descripción, cantidad, precio, importe.
+    """
+    lines = [ln.strip() for ln in text.splitlines()]
+    header_words = {"descripción", "descripcion", "description"}
+    start = None
+    for i, ln in enumerate(lines):
+        if ln.lower() in header_words:
+            start = i + 4  # saltar la fila de cabecera (4 columnas)
+            break
+    if start is None:
+        return []
+    cells = [ln for ln in lines[start:] if ln]
+    # Cortar al llegar a la caja de totales.
+    stop_words = ("subtotal", "total", "iva", "tax", "importe total")
+    end = len(cells)
+    for i, cell in enumerate(cells):
+        if cell.lower().startswith(stop_words):
+            end = i
+            break
+    cells = cells[:end]
+    items: list[LineItem] = []
+    for i in range(0, len(cells) - 3, 4):
+        desc, qty_s, price_s, amount_s = cells[i : i + 4]
+        qty = parse_amount(qty_s)
+        price = parse_amount(price_s)
+        amount = parse_amount(amount_s)
+        if qty is None or price is None or amount is None:
+            continue
+        items.append(LineItem(_clean(desc), qty, price, amount))
     return items
 
 

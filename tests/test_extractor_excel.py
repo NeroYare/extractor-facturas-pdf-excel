@@ -48,7 +48,7 @@ def test_export_to_excel(sample_pdf, tmp_path):
     assert out.exists()
 
     wb = load_workbook(out)
-    assert wb.sheetnames == ["Facturas", "Detalle", "Resumen"]
+    assert wb.sheetnames == ["Resumen", "Facturas", "Detalle"]
     ws = wb["Facturas"]
     assert ws["B2"].value == "T-001"
     assert float(ws["L2"].value) == 1210.00

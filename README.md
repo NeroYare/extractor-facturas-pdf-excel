@@ -1,9 +1,14 @@
 # 🧾 Extractor de Facturas PDF a Excel
 
-Convierte facturas en PDF en un Excel listo para contabilidad: una fila por
-factura, el detalle línea a línea y un resumen con totales por proveedor.
+![Hero](docs/images/hero.png)
 
-> Proyecto de demostración de portafolio — automatización de procesos con Python.
+> Convierte facturas en PDF en un Excel listo para contabilidad: una fila por
+> factura, el detalle línea a línea y un **dashboard** con KPIs y gráfico por
+> proveedor. **Python · PyMuPDF · openpyxl** — sin plantillas por proveedor.
+
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Tests](https://img.shields.io/badge/tests-9%20pasando-brightgreen)](#-tests)
+[![Licencia](https://img.shields.io/badge/licencia-MIT-green)](LICENSE)
 
 ## ✨ Qué hace
 
@@ -14,8 +19,23 @@ factura, el detalle línea a línea y un resumen con totales por proveedor.
   facturas en **español e inglés**, sin plantillas por proveedor.
 - Calcula la **confianza** de cada extracción y marca las facturas que
   necesitan revisión (sin número, sin fecha o con descuadres).
-- Genera un `.xlsx` con 3 hojas: **Facturas**, **Detalle** y **Resumen**,
-  con formato profesional (cabeceras, filtros, formatos numéricos reales).
+- Genera un `.xlsx` con 3 hojas: **Resumen** (dashboard con gráfico),
+  **Facturas** y **Detalle**, con formato profesional (cabeceras, filtros,
+  formatos numéricos reales, bandas alternas y pastillas de estado).
+
+## 📸 Antes → Después
+
+Tres emisores distintos, tres diseños distintos — el mismo extractor los
+procesa sin tocar código:
+
+| | | |
+|---|---|---|
+| ![Nova Tech](docs/images/pdf_novatech.png) | ![Oficina Total](docs/images/pdf_oficina.png) | ![Bright Media](docs/images/pdf_bright.png) |
+| **Nova Tech SL** — azul corporativo, € | **Oficina Total SA** — verde, $ | **Bright Media LLC** — púrpura, EN/US$ |
+
+**Resultado:** `output/facturas_demo.xlsx` con dashboard (KPIs + gráfico por
+proveedor + top facturas), vista contable y detalle línea a línea.
+Ábrelo y mira la primera hoja: es la captura que enseño a mis clientes.
 
 ## 🚀 Demo rápida (30 segundos)
 
@@ -55,11 +75,13 @@ extractor-facturas-pdf-excel/
 │   ├── models.py          # Invoice / LineItem (dataclasses)
 │   ├── parser.py          # texto -> Invoice (regex tolerantes)
 │   ├── extractor.py       # PDF -> texto (PyMuPDF / pypdf)
-│   ├── excel_exporter.py  # Invoice -> Excel con openpyxl
+│   ├── excel_exporter.py  # Invoice -> Excel dashboard (openpyxl)
 │   └── cli.py             # interfaz de línea de comandos
 ├── scripts/
 │   ├── generate_samples.py  # crea las facturas PDF de ejemplo
+│   ├── make_images.py       # genera hero + capturas para este README
 │   └── demo.py              # demo completa en un comando
+├── docs/images/           # hero.png + capturas de los PDFs
 ├── samples/pdfs/          # facturas de ejemplo (se generan con la demo)
 ├── output/                # Excel generado
 └── tests/                 # pytest: parser + integración PDF->Excel
@@ -90,7 +112,7 @@ py -m pytest
 
 ## 🛠️ Stack
 
-Python 3.10+ · PyMuPDF · openpyxl · pypdf (respaldo) · pytest
+Python 3.10+ · PyMuPDF · openpyxl · pypdf (respaldo) · pytest · Pillow (imágenes)
 
 ## 📄 Licencia
 
