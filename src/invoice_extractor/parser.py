@@ -38,7 +38,7 @@ def parse_amount(raw: str) -> Decimal | None:
     if raw is None:
         return None
     s = str(raw).strip().replace("€", "").replace("$", "").replace("USD", "")
-    s = s.replace("EUR", "").replace("£", "").replace(" ", "").strip()
+    s = s.replace("EUR", "").replace("£", "").replace("PEN", "").replace("S/", "").replace(" ", "").strip()
     if not s:
         return None
     # Signo menos entre paréntesis contables: (1.234,56) -> -1234.56
@@ -110,7 +110,7 @@ def parse_date(raw: str) -> date | None:
 # Expresiones regulares de campos
 # ---------------------------------------------------------------------------
 
-_AMOUNT = r"[$€£]?\s*\(?[\d\.\,]+\)?(?:\s*(?:€|EUR|USD|GBP|MXN))?"
+_AMOUNT = r"(?:S/\s*)?[$€£]?\s*\(?[\d\.\,]+\)?(?:\s*(?:€|EUR|USD|GBP|MXN|PEN|S/))?"
 _DATE = r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}\s+(?:de\s+)?\w+(?:\s+de\s+\d{4}|\s+\d{4})"
 _STOPWORDS = {"de", "del", "la", "el", "number", "numero", "número", "no", "nº"}
 
@@ -129,6 +129,9 @@ def _clean(text: str) -> str:
 
 def _detect_currency(text: str) -> str:
     upper = text.upper()
+    # PEN primero: el símbolo S/ no debe confundirse con $ (USD).
+    if "PEN" in upper or "S/" in text:
+        return "PEN"
     if "USD" in upper or "$" in text:
         return "USD"
     if "GBP" in upper or "£" in text:
@@ -266,14 +269,14 @@ def parse_invoice_text(text: str, source_file: str = "") -> Invoice:
     # evita capturar el % o los dígitos de un VAT ID como si fueran importe.
     m = _search(
         [
-            rf"(?:iva|impuesto|tax|vat)\s*\(?\s*\d{{1,2}}(?:[.,]\d+)?\s*%\s*\)?\s*[:\-]\s*({_AMOUNT})",
-            rf"(?:iva|impuesto|tax)\s*[:\-]\s*({_AMOUNT})",
+            rf"(?:iva|igv|impuesto|tax|vat)\s*\(?\s*\d{{1,2}}(?:[.,]\d+)?\s*%\s*\)?\s*[:\-]\s*({_AMOUNT})",
+            rf"(?:iva|igv|impuesto|tax)\s*[:\-]\s*({_AMOUNT})",
         ],
         text,
     )
     tax_from_label = parse_amount(m.group(1)) if m else None
 
-    m = _search([r"(?:iva|impuesto|tax|vat)\s*\(?\s*(\d{1,2}(?:[.,]\d+)?)\s*%"], text)
+    m = _search([r"(?:iva|igv|impuesto|tax|vat)\s*\(?\s*(\d{1,2}(?:[.,]\d+)?)\s*%"], text)
     if m:
         val = parse_amount(m.group(1))
         if val is not None:

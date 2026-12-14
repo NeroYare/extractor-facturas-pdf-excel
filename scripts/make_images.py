@@ -69,9 +69,9 @@ def make_hero() -> Path:
 
     # Flujo: tres tarjetas con flechas.
     cards = [
-        ("1 · PDF", "3 facturas de ejemplo\n(ES / EN, € / $)"),
+        ("1 · PDF", "15 facturas de ejemplo\n(5 proveedores · EUR/USD/PEN/GBP)"),
         ("2 · PYTHON", "Extrae nº, fechas, NIF,\nlíneas, IVA y totales"),
-        ("3 · EXCEL", "Dashboard + Facturas\n+ Detalle, con gráfico"),
+        ("3 · EXCEL", "Dashboard + Facturas + Detalle\ncon gráficos por proveedor y moneda"),
     ]
     cw, ch, gap, y0 = 420, 200, 40, 360
     x = 60
@@ -92,10 +92,10 @@ def make_hero() -> Path:
     # KPIs de la demo real.
     d.text((60, 615), "Demo en vivo:", font=_font(28, bold=True), fill=NAVY)
     kpis = [
-        ("3", "facturas procesadas"),
-        ("3 / 3", "válidas · 100% confianza"),
-        ("8.415,31", "importe total extraído"),
-        ("9", "líneas de detalle"),
+        ("15", "facturas procesadas"),
+        ("15 / 15", "válidas · 100% confianza"),
+        ("4 monedas", "EUR · USD · PEN · GBP"),
+        ("60", "líneas de detalle"),
     ]
     x = 60
     for value, label in kpis:
@@ -118,6 +118,8 @@ def main() -> None:
         ("factura_novatech.pdf", "pdf_novatech.png"),
         ("factura_oficina_total.pdf", "pdf_oficina.png"),
         ("invoice_bright_media.pdf", "pdf_bright.png"),
+        ("factura_andina_2026-03.pdf", "pdf_andina.png"),
+        ("invoice_london_2026-05.pdf", "pdf_london.png"),
     ]:
         print(f"PDF -> PNG: {render_pdf_png(pdf, png)}")
 

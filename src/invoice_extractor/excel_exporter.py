@@ -108,6 +108,13 @@ def _write_summary_sheet(ws, invoices: list[Invoice]) -> None:
         if inv.supplier_name:
             by_supplier[inv.supplier_name] += inv.total
 
+    # Desglose por moneda: nunca sumar monedas distintas en un solo KPI.
+    by_currency: Counter[str] = Counter()
+    count_by_currency: Counter[str] = Counter()
+    for inv in invoices:
+        by_currency[inv.currency] += inv.total
+        count_by_currency[inv.currency] += 1
+
     # Anchos para un dashboard de 8 columnas (A:H).
     widths = {"A": 4, "B": 22, "C": 22, "D": 22, "E": 22, "F": 4, "G": 30, "H": 20}
     for col, w in widths.items():
@@ -137,9 +144,15 @@ def _write_summary_sheet(ws, invoices: list[Invoice]) -> None:
     ws.row_dimensions[3].height = 6
 
     # --- Tarjetas KPI (B4:E5) -------------------------------------------------
+    if by_currency:
+        currency_sub = " · ".join(
+            f"{cur} {float(amt):,.2f}" for cur, amt in by_currency.most_common()
+        )
+    else:
+        currency_sub = "sin datos"
     kpis = [
         ("FACTURAS PROCESADAS", len(invoices), f"{len(valid)} válidas"),
-        ("IMPORTE TOTAL", float(total_amount), "suma de todas"),
+        ("IMPORTE TOTAL", float(total_amount), currency_sub),
         ("A REVISAR", len(invoices) - len(valid), "requieren atención"),
         ("CONFIANZA MEDIA", round(avg_conf * 100, 1), "% de campos OK"),
     ]
@@ -213,6 +226,30 @@ def _write_summary_sheet(ws, invoices: list[Invoice]) -> None:
         ws.cell(row=row, column=col).fill = PatternFill("solid", fgColor=BLUE_PALE)
         ws.cell(row=row, column=col).border = THIN_BORDER
 
+    # --- Tabla: desglose por moneda (bajo proveedores) -------------------------
+    row += 2
+    ws.cell(row=row, column=7, value="DESGLOSE POR MONEDA").font = SECTION_FONT
+    row += 1
+    for col, title in ((7, "Moneda"), (8, "Total")):
+        cell = ws.cell(row=row, column=col, value=title)
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = THIN_BORDER
+    row += 1
+    currency_start = row
+    for currency, amount in by_currency.most_common():
+        ws.cell(row=row, column=7, value=f"{currency} ({count_by_currency[currency]} fact.)")
+        c = ws.cell(row=row, column=8, value=float(amount))
+        c.number_format = MONEY_FMT
+        for col in (7, 8):
+            cell = ws.cell(row=row, column=col)
+            cell.border = THIN_BORDER
+            cell.alignment = Alignment(vertical="center")
+            if row % 2 == 0:
+                cell.fill = BAND_FILL
+        row += 1
+
     # --- Tabla: facturas más altas (B8:E...) ----------------------------------
     ws.merge_cells("B8:E8")
     ws["B8"] = "🏆  FACTURAS DE MAYOR IMPORTE"
@@ -246,13 +283,13 @@ def _write_summary_sheet(ws, invoices: list[Invoice]) -> None:
         ws.row_dimensions[row].height = 18
         row += 1
 
-    # --- Gráfico de barras por proveedor --------------------------------------
+    # --- Gráfico de barras por proveedor (openpyxl) ---------------------------
     if by_supplier:
         chart = BarChart()
         chart.type = "col"
         chart.style = 10
         chart.title = "Importe total por proveedor"
-        chart.y_axis.title = "Total (€/$)"
+        chart.y_axis.title = "Total (según moneda de cada factura)"
         chart.x_axis.title = None
         chart.height = 7.2
         chart.width = 13.5
@@ -273,14 +310,40 @@ def _write_summary_sheet(ws, invoices: list[Invoice]) -> None:
             pass
         ws.add_chart(chart, "B16")
 
+    # --- Gráfico de barras por moneda -----------------------------------------
+    if by_currency:
+        chart2 = BarChart()
+        chart2.type = "col"
+        chart2.style = 10
+        chart2.title = "Importe total por moneda"
+        chart2.y_axis.title = "Total"
+        chart2.x_axis.title = None
+        chart2.height = 7.2
+        chart2.width = 13.5
+        chart2.legend = None
+        chart2.dataLabels = DataLabelList()
+        chart2.dataLabels.showVal = True
+        chart2.dataLabels.showCatName = False
+        data2 = Reference(ws, min_col=8, min_row=currency_start - 1, max_row=currency_start - 1 + len(by_currency))
+        cats2 = Reference(ws, min_col=7, min_row=currency_start, max_row=currency_start - 1 + len(by_currency))
+        chart2.add_data(data2, titles_from_data=True)
+        chart2.set_categories(cats2)
+        chart2.shape = 4
+        try:
+            chart2.series[0].graphicalProperties.solidFill = ACCENT
+            chart2.series[0].graphicalProperties.line.solidFill = NAVY
+        except Exception:
+            pass
+        ws.add_chart(chart2, "B32")
+
     # --- Pie -------------------------------------------------------------------
-    ws.merge_cells("A32:H32")
-    ws["A32"] = (
+    ws.merge_cells("A48:H48")
+    ws["A48"] = (
         "Generado automáticamente · Hojas: Resumen (este dashboard) · "
         "Facturas (vista contable) · Detalle (líneas por factura)"
     )
-    ws["A32"].font = Font(name="Calibri", italic=True, color=GREY_MID, size=9)
-    ws["A32"].alignment = Alignment(horizontal="center")
+    ws["A48"].font = Font(name="Calibri", italic=True, color=GREY_MID, size=9)
+    ws["A48"].alignment = Alignment(horizontal="center")
 
 
 # ---------------------------------------------------------------------------
@@ -450,12 +513,37 @@ def _format_date_columns(ws, cols: set[int]) -> None:
                 cell.number_format = DATE_FMT
 
 
-def _auto_width(ws, max_width: int = 42) -> None:
+# Anchos mínimos por encabezado: ningún título debe cortarse.
+MIN_HEADER_WIDTHS = {
+    "Subtotal": 13,
+    "Impuesto": 13,
+    "Moneda": 11,
+    "Confianza": 13,
+    "Nº Factura": 14,
+    "Fecha emisión": 15,
+    "Fecha vencimiento": 18,
+    "Método de pago": 18,
+    "Precio unitario": 17,
+    "Descripción": 16,
+    "Cantidad": 12,
+    "Importe": 13,
+    "Proveedor": 14,
+    "Archivo": 16,
+}
+
+
+def _auto_width(ws, max_width: int = 42, margin: int = 4) -> None:
+    """Ancho automático con margen extra (+4) y mínimos por encabezado.
+
+    El margen evita que encabezados como «Subtotal», «Impuesto»,
+    «Moneda» o «Confianza» queden cortados en Excel/LibreOffice.
+    """
     for col in range(1, ws.max_column + 1):
         letter = get_column_letter(col)
-        width = 10
+        header = ws.cell(row=1, column=col).value
+        width = MIN_HEADER_WIDTHS.get(str(header), 10) if header else 10
         for cell in ws[f"{letter}1:{letter}{ws.max_row}"]:
             for c in cell:
                 if c.value is not None:
-                    width = max(width, min(len(str(c.value)) + 2, max_width))
+                    width = max(width, min(len(str(c.value)) + margin, max_width))
         ws.column_dimensions[letter].width = width
